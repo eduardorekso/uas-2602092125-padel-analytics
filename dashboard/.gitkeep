@@ -1,1 +1,142 @@
+from pathlib import Path
+import pandas as pd
+import streamlit as st
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "data" / "processed"
+
+SCHEMAS = {
+    "catalogue": {"name", "brand", "shape", "price"},
+    "metrics": {"model", "validation_MAE", "test_MAE", "test_RMSE", "selected"},
+    "pilot": {"name", "brand", "shape", "price", "benchmark", "gap"},
+    "shortlist": {
+        "name", "brand", "shape", "price", "benchmark", "gap",
+        "price_checked", "index_url", "family",
+    },
+    "scenarios": {"threshold_multiplier", "EUR_threshold", "review_now", "deferred"},
+}
+
+st.set_page_config(page_title="Padel Price Analytics", layout="wide")
+st.title("Padel Price Analytics")
+st.caption("Eduardo | NIM 2602092125 | Enterprise Analytics")
+st.write(
+    "Compare EUR catalogue prices, inspect benchmark errors, "
+    "and identify listings worth verifying before requesting supplier quotes."
+)
+
+def read_outputs():
+    frames = {}
+    for name, required in SCHEMAS.items():
+        path = DATA / f"{name}.csv"
+        if not path.is_file():
+            raise FileNotFoundError(f"data/processed/{path.name}")
+        frame = pd.read_csv(path)
+        missing = required.difference(frame.columns)
+        if missing:
+            raise ValueError(f"{path.name}: missing columns {', '.join(sorted(missing))}")
+        frames[name] = frame
+    return frames
+
+try:
+    tables = read_outputs()
+except (FileNotFoundError, ValueError) as exc:
+    st.error(f"Notebook output could not be loaded: {exc}")
+    st.info(
+        "Run all cells in notebooks/padel_price_analytics.ipynb, "
+        "then check that the CSV outputs are saved in data/processed/."
+    )
+    st.stop()
+
+catalogue = tables["catalogue"].copy()
+pilot = tables["pilot"].copy()
+queue = tables["shortlist"].copy()
+metrics = tables["metrics"].copy()
+scenarios = tables["scenarios"].copy()
+
+for frame in (catalogue, pilot, queue):
+    frame["brand"] = frame["brand"].fillna("unknown")
+    frame["shape"] = frame["shape"].fillna("unknown")
+
+queue.insert(0, "rank", range(1, len(queue) + 1))
+
+brands = sorted(set(catalogue["brand"]).union(pilot["brand"], queue["brand"]))
+chosen_brands = st.sidebar.multiselect("Brand", brands)
+st.sidebar.caption("Leave empty to display all brands.")
+
+def filter_brand(frame):
+    if not chosen_brands:
+        return frame
+    return frame.loc[frame["brand"].isin(chosen_brands)]
+
+visible_catalogue = filter_brand(catalogue)
+visible_pilot = filter_brand(pilot)
+visible_queue = filter_brand(queue)
+
+first, second, third = st.columns(3)
+first.metric("EUR catalogue listings", len(visible_catalogue))
+second.metric("Held-out pilot listings", len(visible_pilot))
+third.metric("Shortlisted listings", len(visible_queue))
+
+descriptive, predictive, prescriptive = st.tabs(
+    ["Catalogue prices", "Price benchmark", "Buyer review"]
+)
+
+with descriptive:
+    st.subheader("Median listing price by segment")
+    segment = st.radio("Group by", ["brand", "shape"], horizontal=True)
+    if visible_catalogue.empty:
+        st.info("No catalogue listings match this filter.")
+    else:
+        comparison = (
+            visible_catalogue.groupby(segment, as_index=False)
+            .agg(median_price_EUR=("price", "median"), listings=("price", "size"))
+            .sort_values("median_price_EUR", ascending=False)
+        )
+        st.bar_chart(comparison.set_index(segment)["median_price_EUR"])
+        st.dataframe(comparison.round(2), hide_index=True)
+
+with predictive:
+    st.subheader("Model errors on held-out product families")
+    selected = (
+        metrics["selected"].astype(str).str.strip().str.lower().isin(["true", "1", "1.0"])
+    )
+    if selected.any():
+        best = metrics.loc[selected].iloc[0]
+        st.metric("Selected model: test MAE", f"EUR {best['test_MAE']:.2f}")
+        st.caption(f"{best['model']} was selected using grouped training validation MAE.")
+    st.dataframe(metrics.round(2), hide_index=True)
+
+    st.subheader("Actual versus benchmark EUR listing prices")
+    if visible_pilot.empty:
+        st.info("No held-out listings match this filter.")
+    else:
+        st.scatter_chart(
+            visible_pilot.rename(
+                columns={"price": "Actual price (EUR)", "benchmark": "Benchmark (EUR)"}
+            ),
+            x="Actual price (EUR)",
+            y="Benchmark (EUR)",
+        )
+
+with prescriptive:
+    st.subheader("Listings to verify first")
+    if visible_queue.empty:
+        st.info("No shortlisted listings match this view.")
+    else:
+        columns = [
+            "rank", "name", "brand", "shape", "family", "price",
+            "benchmark", "gap", "price_checked", "index_url",
+        ]
+        st.dataframe(
+            visible_queue[columns].round(2),
+            hide_index=True,
+            column_config={
+                "price": "Listed price (EUR)",
+                "benchmark": "Benchmark (EUR)",
+                "gap": "Gap (EUR)",
+                "index_url": st.column_config.LinkColumn("Catalogue page"),
+            },
+        )
+    st.subheader("Threshold sensitivity — full held-out pilot")
+    st.dataframe(scenarios.round(2), hide_index=True)
 
