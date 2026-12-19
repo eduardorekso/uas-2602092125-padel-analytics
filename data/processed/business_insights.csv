@@ -1,0 +1,5 @@
+Question,Finding,Business implication
+How do listed prices differ by brand?,cork padel: EUR 400.00 (n=8); head: EUR 139.95 (n=17).,Use segment-specific comparisons; a median difference is not proof that the segment causes a price premium.
+How do listed prices differ by shape?,diamond: EUR 259.99 (n=153); round: EUR 124.99 (n=107).,Use segment-specific comparisons; a median difference is not proof that the segment causes a price premium.
+How accurately can specifications estimate listing prices?,Training validation selected Median baseline. Test MAE: EUR 102.24; median baseline test MAE: EUR 102.24.,Use the reported error to judge the scale of pricing gaps. This is not a guarantee for an individual listing.
+Which listings should the buyer verify first?,0 of 428 listings recommended by the guarded rule.,Do not interpret an empty queue as savings. Use manual comparison or collect better specifications before automating prioritization.
